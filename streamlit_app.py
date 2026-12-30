@@ -194,7 +194,7 @@ if analysis_type == "Wasted Starts Overview":
     st.dataframe(season_stats[wasted_cols].sort_values('Wasted_Starts', ascending=False), use_container_width=True, height=400)
 
 elif analysis_type == "Worst Offenders":
-    st.header("Wasted Starts Hall of Shame")
+    st.header("Top Wasted Starts")
 
     tab1, tab2, tab3, tab4 = st.tabs(["Most Wasted Total", "Highest Wasted %", "Most QS Without Wins", "Unluckiest Pitchers"])
 
