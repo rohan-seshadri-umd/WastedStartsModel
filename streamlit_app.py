@@ -13,9 +13,9 @@ SPORT_IDS = {
 }
 
 VALID_YEARS = [2026, 2025, 2024, 2023]
-BASE_URL = "https://statsapi.mlb.com/api/v1"
+BASE_URL = "https://mlb.com"
 
-def _fetch_people_batch(person_ids: list[int], year: int, sport_id: int) -> list[dict]:
+def _fetch_people_batch(person_ids, year, sport_id):
     ids_str = ",".join(map(str, person_ids))
     url = f"{BASE_URL}/people?personIds={ids_str}&hydrate=stats(group=[pitching],type=[gameLog],season={year},gameType=R,sportId={sport_id})"
     starts = []
@@ -75,7 +75,7 @@ def _fetch_people_batch(person_ids: list[int], year: int, sport_id: int) -> list
     return starts
 
 @st.cache_data(ttl=86400, show_spinner=False)
-def get_game_by_game(year: int, league: str):
+def get_game_by_game(year, league):
     if year not in VALID_YEARS:
         return None, "Unsupported year."
 
@@ -111,7 +111,7 @@ def get_game_by_game(year: int, league: str):
     except Exception as e:
         return None, str(e)
 
-def aggregate_pitcher_season_stats(games_df: pd.DataFrame, min_starts: int) -> pd.DataFrame:
+def aggregate_pitcher_season_stats(games_df, min_starts):
     season_stats = games_df.groupby(['pitcher_name', 'team']).agg(
         GS=('game_date', 'count'),
         IP=('ip', 'sum'),
