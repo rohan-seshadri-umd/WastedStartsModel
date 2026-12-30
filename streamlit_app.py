@@ -12,63 +12,28 @@ SPORT_IDS = {
     'low-a': 14
 }
 
-SEASON_DATES = {
-    2026: ("2026-03-25", "2026-09-27"),
-    2025: ("2025-03-27", "2025-09-29"),
-    2024: ("2024-03-28", "2024-09-29"),
-    2023: ("2023-03-30", "2023-10-01"),
-}
+VALID_YEARS = [2026, 2025, 2024, 2023]
+BASE_URL = "https://statsapi.mlb.com/api/v1"
 
-FIELDS_PARAM = (
-    "dates,date,games,gamePk,status,detailedState,"
-    "decisions,winner,loser,id,"
-    "boxscore,teams,home,away,team,abbreviation,pitchers,players,person,fullName,"
-    "stats,pitching,inningsPitched,earnedRuns,hits,baseOnBalls,strikeOuts"
-)
-
-def _fetch_week_chunk(sport_id: int, start_str: str, end_str: str) -> tuple[list, str | None]:
+def _fetch_people_batch(person_ids: list[int], year: int, sport_id: int) -> list[dict]:
+    ids_str = ",".join(map(str, person_ids))
     url = (
-        f"https://statsapi.mlb.com/api/v1/schedule"
-        f"?sportId={sport_id}&startDate={start_str}&endDate={end_str}"
-        f"&gameType=R&hydrate=boxscore,decisions&fields={FIELDS_PARAM}"
+        f"{BASE_URL}/people?personIds={ids_str}"
+        f"&hydrate=stats(group=[pitching],type=[gameLog],season={year},gameType=R,sportId={sport_id})"
     )
     starts = []
     try:
-        response = requests.get(url, timeout=30)
-        response.raise_for_status()
-        schedule_data = response.json()
-
-        for date_info in schedule_data.get('dates', []):
-            game_date = date_info.get('date')
-            for game in date_info.get('games', []):
-                if game.get('status', {}).get('detailedState') != 'Final':
-                    continue
-
-                game_pk = game['gamePk']
-                box_data = game.get('boxscore', {})
-                teams_data = box_data.get('teams', {})
-                decisions = game.get('decisions', {})
-                winner_id = decisions.get('winner', {}).get('id')
-                loser_id = decisions.get('loser', {}).get('id')
-
-                for side in ['home', 'away']:
-                    team_data = teams_data.get(side, {})
-                    pitchers_list = team_data.get('pitchers', [])
-                    players_data = team_data.get('players', {})
-                    if not pitchers_list:
+        resp = requests.get(url, timeout=30)
+        resp.raise_for_status()
+        for person in resp.json().get('people', []):
+            pitcher_name = person.get('fullName', 'Unknown')
+            for stat_group in person.get('stats', []):
+                for split in stat_group.get('splits', []):
+                    stat = split.get('stat', {})
+                    if int(stat.get('gamesStarted', 0)) != 1:
                         continue
 
-                    starter_id = pitchers_list[0]
-                    player_key = f"ID{starter_id}"
-                    if player_key not in players_data:
-                        continue
-
-                    player_info = players_data[player_key]
-                    pitching_stats = player_info.get('stats', {}).get('pitching', {})
-                    if not pitching_stats:
-                        continue
-
-                    raw_ip = str(pitching_stats.get('inningsPitched', '0.0'))
+                    raw_ip = str(stat.get('inningsPitched', '0.0'))
                     if '.' in raw_ip:
                         whole, thirds = raw_ip.split('.')
                         ip = int(whole) + (int(thirds) / 3.0)
@@ -78,70 +43,83 @@ def _fetch_week_chunk(sport_id: int, start_str: str, end_str: str) -> tuple[list
                     if ip < 4.0:
                         continue
 
-                    er = int(pitching_stats.get('earnedRuns', 0))
-                    pitcher_name = player_info.get('person', {}).get('fullName', 'Unknown')
-                    team_name = team_data.get('team', {}).get('abbreviation', '')
+                    er = int(stat.get('earnedRuns', 0))
+                    wins = int(stat.get('wins', 0))
+                    losses = int(stat.get('losses', 0))
 
-                    if starter_id == winner_id:
+                    if wins > 0:
                         decision = 'W'
-                    elif starter_id == loser_id:
+                    elif losses > 0:
                         decision = 'L'
                     else:
                         decision = 'ND'
 
                     quality_start = (ip >= 5.99) and (er <= 3)
                     wasted_start = quality_start and (decision != 'W')
+                    team = split.get('team', {})
 
                     starts.append({
                         'pitcher_name': pitcher_name,
-                        'team': team_name,
-                        'game_date': game_date,
-                        'game_pk': game_pk,
+                        'team': team.get('abbreviation') or team.get('name', ''),
+                        'game_date': split.get('date', ''),
+                        'game_pk': split.get('game', {}).get('gamePk'),
                         'ip': round(ip, 2),
                         'raw_ip': float(raw_ip),
                         'er': er,
-                        'h': int(pitching_stats.get('hits', 0)),
-                        'bb': int(pitching_stats.get('baseOnBalls', 0)),
-                        'so': int(pitching_stats.get('strikeOuts', 0)),
+                        'h': int(stat.get('hits', 0)),
+                        'bb': int(stat.get('baseOnBalls', 0)),
+                        'so': int(stat.get('strikeOuts', 0)),
                         'decision': decision,
                         'quality_start': quality_start,
                         'wasted_start': wasted_start
                     })
-        return starts, None
-    except Exception as e:
-        return [], str(e)
+    except Exception:
+        pass
+    return starts
 
 @st.cache_data(ttl=86400, show_spinner=False)
 def get_game_by_game(year: int, league: str):
-    if year not in SEASON_DATES:
+    if year not in VALID_YEARS:
         return None, "Unsupported year."
 
     sport_id = SPORT_IDS.get(league.lower(), 1)
-    start_date, end_date = SEASON_DATES[year]
+    season_url = (
+        f"{BASE_URL}/stats?stats=season&group=pitching&season={year}"
+        f"&sportId={sport_id}&gameType=R&playerPool=ALL&limit=5000"
+    )
 
-    date_ranges = pd.date_range(start=start_date, end=end_date, freq='7D')
-    chunks = []
-    for i in range(len(date_ranges)):
-        chunk_start = date_ranges[i].strftime('%Y-%m-%d')
-        if i + 1 < len(date_ranges):
-            chunk_end = (date_ranges[i + 1] - pd.Timedelta(days=1)).strftime('%Y-%m-%d')
-        else:
-            chunk_end = end_date
-        chunks.append((sport_id, chunk_start, chunk_end))
+    try:
+        resp = requests.get(season_url, timeout=30)
+        resp.raise_for_status()
+        stats_list = resp.json().get('stats', [])
+        if not stats_list:
+            return None, "No season stats returned from MLB Stats API."
 
-    all_pitcher_starts = []
-    errors = []
-    with ThreadPoolExecutor(max_workers=10) as executor:
-        futures = [executor.submit(_fetch_week_chunk, *c) for c in chunks]
-        for future in futures:
-            chunk_starts, err = future.result()
-            all_pitcher_starts.extend(chunk_starts)
-            if err:
-                errors.append(err)
+        splits = stats_list[0].get('splits', [])
+        starter_ids = [
+            s['player']['id']
+            for s in splits
+            if int(s.get('stat', {}).get('gamesStarted', 0)) >= 1 and 'player' in s
+        ]
 
-    if not all_pitcher_starts:
-        return None, errors[0] if errors else "No completed games found."
-    return pd.DataFrame(all_pitcher_starts), None
+        if not starter_ids:
+            return None, f"No starting pitchers found for {year} {league.upper()}."
+
+        batch_size = 100
+        batches = [starter_ids[i:i + batch_size] for i in range(0, len(starter_ids), batch_size)]
+
+        all_pitcher_starts = []
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            futures = [executor.submit(_fetch_people_batch, batch, year, sport_id) for batch in batches]
+            for future in futures:
+                all_pitcher_starts.extend(future.result())
+
+        if not all_pitcher_starts:
+            return None, "No qualifying starts (4.0+ IP) found."
+
+        return pd.DataFrame(all_pitcher_starts), None
+    except Exception as e:
+        return None, str(e)
 
 def aggregate_pitcher_season_stats(games_df: pd.DataFrame, min_starts: int) -> pd.DataFrame:
     season_stats = games_df.groupby(['pitcher_name', 'team']).agg(
@@ -250,3 +228,23 @@ elif analysis_type == "Worst Offenders":
 
     with tab3:
         st.subheader("Most Quality Starts Without Wins")
+        most_qs_wasted = season_stats[season_stats['Wasted_Starts'] > 0].nlargest(15, 'Quality_Starts')[['Name', 'Team', 'Quality_Starts', 'Wasted_Starts', 'W', 'L']]
+        st.dataframe(most_qs_wasted, use_container_width=True)
+
+    with tab4:
+        st.subheader("Best ERA with Most Wasted Starts")
+        unlucky = season_stats[season_stats['Wasted_Starts'] >= 3].nsmallest(10, 'ERA')[['Name', 'Team', 'ERA', 'Quality_Starts', 'Wasted_Starts', 'Wasted%']]
+        st.dataframe(unlucky, use_container_width=True)
+
+elif analysis_type == "Wasted Start Charts":
+    st.header("Wasted Starts Visualizations")
+
+    tab1, tab2, tab3 = st.tabs(["Wasted Start Analysis", "Team Comparisons", "Efficiency Metrics"])
+
+    with tab1:
+        col1, col2 = st.columns(2)
+        with col1:
+            fig1 = px.scatter(
+                season_stats, x='ERA', y='Wasted_Starts',
+                hover_data=['Name', 'Team'], title='ERA vs Wasted Starts',
+                color='Wasted%', size='Quality_Starts',
