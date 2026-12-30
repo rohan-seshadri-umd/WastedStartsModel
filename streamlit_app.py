@@ -148,7 +148,7 @@ year = st.sidebar.selectbox("Season", VALID_YEARS, index=0)
 league = st.sidebar.selectbox("League", ['mlb', 'triple-a', 'double-a', 'high-a', 'low-a'])
 min_starts = st.sidebar.slider("Minimum Starts", 1, 15, 5)
 
-analysis_type = st.sidebar.radio("Analysis Type", ["Wasted Starts Overview", "Worst Offenders", "Wasted Start Charts", "Player Lookup"])
+analysis_type = st.sidebar.radio("Analysis Type", ["Wasted Starts Overview", "Top Wasted Starts", "Wasted Start Charts", "Player Lookup"])
 
 if st.sidebar.button("Load Data", type="primary") or ('loaded_params' in st.session_state and st.session_state.loaded_params != (year, league)):
     with st.spinner(f"Loading {year} {league.upper()} data..."):
