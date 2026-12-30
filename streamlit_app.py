@@ -17,10 +17,7 @@ BASE_URL = "https://statsapi.mlb.com/api/v1"
 
 def _fetch_people_batch(person_ids: list[int], year: int, sport_id: int) -> list[dict]:
     ids_str = ",".join(map(str, person_ids))
-    url = (
-        f"{BASE_URL}/people?personIds={ids_str}"
-        f"&hydrate=stats(group=[pitching],type=[gameLog],season={year},gameType=R,sportId={sport_id})"
-    )
+    url = f"{BASE_URL}/people?personIds={ids_str}&hydrate=stats(group=[pitching],type=[gameLog],season={year},gameType=R,sportId={sport_id})"
     starts = []
     try:
         resp = requests.get(url, timeout=30)
@@ -83,10 +80,7 @@ def get_game_by_game(year: int, league: str):
         return None, "Unsupported year."
 
     sport_id = SPORT_IDS.get(league.lower(), 1)
-    season_url = (
-        f"{BASE_URL}/stats?stats=season&group=pitching&season={year}"
-        f"&sportId={sport_id}&gameType=R&playerPool=ALL&limit=5000"
-    )
+    season_url = f"{BASE_URL}/stats?stats=season&group=pitching&season={year}&sportId={sport_id}&gameType=R&playerPool=ALL&limit=5000"
 
     try:
         resp = requests.get(season_url, timeout=30)
@@ -96,11 +90,7 @@ def get_game_by_game(year: int, league: str):
             return None, "No season stats returned from MLB Stats API."
 
         splits = stats_list[0].get('splits', [])
-        starter_ids = [
-            s['player']['id']
-            for s in splits
-            if int(s.get('stat', {}).get('gamesStarted', 0)) >= 1 and 'player' in s
-        ]
+        starter_ids = [s['player']['id'] for s in splits if int(s.get('stat', {}).get('gamesStarted', 0)) >= 1 and 'player' in s]
 
         if not starter_ids:
             return None, f"No starting pitchers found for {year} {league.upper()}."
@@ -154,14 +144,9 @@ year = st.sidebar.selectbox("Season", [2026, 2025, 2024, 2023], index=0)
 league = st.sidebar.selectbox("League", ['mlb', 'triple-a', 'double-a', 'high-a', 'low-a'])
 min_starts = st.sidebar.slider("Minimum Starts", 1, 15, 5)
 
-analysis_type = st.sidebar.radio(
-    "Analysis Type",
-    ["Wasted Starts Overview", "Worst Offenders", "Wasted Start Charts", "Player Lookup"]
-)
+analysis_type = st.sidebar.radio("Analysis Type", ["Wasted Starts Overview", "Worst Offenders", "Wasted Start Charts", "Player Lookup"])
 
-if st.sidebar.button("Load Data", type="primary") or (
-    'loaded_params' in st.session_state and st.session_state.loaded_params != (year, league)
-):
+if st.sidebar.button("Load Data", type="primary") or ('loaded_params' in st.session_state and st.session_state.loaded_params != (year, league)):
     with st.spinner(f"Loading {year} {league.upper()} data..."):
         games_df, err_msg = get_game_by_game(year, league)
 
@@ -202,18 +187,12 @@ if analysis_type == "Wasted Starts Overview":
 
     st.subheader("Wasted Starts Leaderboard")
     wasted_cols = ['Name', 'Team', 'Quality_Starts', 'Wasted_Starts', 'Wasted%', 'GS', 'W', 'L', 'ERA']
-    st.dataframe(
-        season_stats[wasted_cols].sort_values('Wasted_Starts', ascending=False),
-        use_container_width=True,
-        height=400
-    )
+    st.dataframe(season_stats[wasted_cols].sort_values('Wasted_Starts', ascending=False), use_container_width=True, height=400)
 
 elif analysis_type == "Worst Offenders":
     st.header("Wasted Starts Hall of Shame")
 
-    tab1, tab2, tab3, tab4 = st.tabs([
-        "Most Wasted Total", "Highest Wasted %", "Most QS Without Wins", "Unluckiest Pitchers"
-    ])
+    tab1, tab2, tab3, tab4 = st.tabs(["Most Wasted Total", "Highest Wasted %", "Most QS Without Wins", "Unluckiest Pitchers"])
 
     with tab1:
         st.subheader("Most Total Wasted Starts")
@@ -244,7 +223,7 @@ elif analysis_type == "Wasted Start Charts":
     with tab1:
         col1, col2 = st.columns(2)
         with col1:
-            fig1 = px.scatter(
-                season_stats, x='ERA', y='Wasted_Starts',
-                hover_data=['Name', 'Team'], title='ERA vs Wasted Starts',
-                color='Wasted%', size='Quality_Starts',
+            fig1 = px.scatter(season_stats, x='ERA', y='Wasted_Starts', hover_data=['Name', 'Team'], title='ERA vs Wasted Starts', color='Wasted%', size='Quality_Starts', labels={'Wasted_Starts': 'Wasted Starts', 'ERA': 'ERA'})
+            st.plotly_chart(fig1, use_container_width=True)
+
+        with col2:
