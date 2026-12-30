@@ -13,17 +13,24 @@ SPORT_IDS = {
 }
 
 SEASON_DATES = {
-    2026: ("2026-03-25", "2026-09-28"),
+    2026: ("2026-03-25", "2026-09-27"),
     2025: ("2025-03-27", "2025-09-29"),
     2024: ("2024-03-28", "2024-09-29"),
     2023: ("2023-03-30", "2023-10-01"),
 }
 
-def _fetch_month_chunk(sport_id: int, start_str: str, end_str: str) -> list:
+FIELDS_PARAM = (
+    "dates,date,games,gamePk,status,detailedState,"
+    "decisions,winner,loser,id,"
+    "boxscore,teams,home,away,team,abbreviation,pitchers,players,person,fullName,"
+    "stats,pitching,inningsPitched,earnedRuns,hits,baseOnBalls,strikeOuts"
+)
+
+def _fetch_week_chunk(sport_id: int, start_str: str, end_str: str) -> tuple[list, str | None]:
     url = (
         f"https://statsapi.mlb.com/api/v1/schedule"
         f"?sportId={sport_id}&startDate={start_str}&endDate={end_str}"
-        f"&gameType=R&hydrate=boxscore,decisions"
+        f"&gameType=R&hydrate=boxscore,decisions&fields={FIELDS_PARAM}"
     )
     starts = []
     try:
@@ -100,20 +107,19 @@ def _fetch_month_chunk(sport_id: int, start_str: str, end_str: str) -> list:
                         'quality_start': quality_start,
                         'wasted_start': wasted_start
                     })
-    except Exception:
-        pass
-    return starts
-
+        return starts, None
+    except Exception as e:
+        return [], str(e)
 
 @st.cache_data(ttl=86400, show_spinner=False)
 def get_game_by_game(year: int, league: str):
     if year not in SEASON_DATES:
-        return None
+        return None, "Unsupported year."
 
     sport_id = SPORT_IDS.get(league.lower(), 1)
     start_date, end_date = SEASON_DATES[year]
 
-    date_ranges = pd.date_range(start=start_date, end=end_date, freq='30D')
+    date_ranges = pd.date_range(start=start_date, end=end_date, freq='7D')
     chunks = []
     for i in range(len(date_ranges)):
         chunk_start = date_ranges[i].strftime('%Y-%m-%d')
@@ -124,13 +130,18 @@ def get_game_by_game(year: int, league: str):
         chunks.append((sport_id, chunk_start, chunk_end))
 
     all_pitcher_starts = []
-    with ThreadPoolExecutor(max_workers=len(chunks)) as executor:
-        futures = [executor.submit(_fetch_month_chunk, *c) for c in chunks]
+    errors = []
+    with ThreadPoolExecutor(max_workers=10) as executor:
+        futures = [executor.submit(_fetch_week_chunk, *c) for c in chunks]
         for future in futures:
-            all_pitcher_starts.extend(future.result())
+            chunk_starts, err = future.result()
+            all_pitcher_starts.extend(chunk_starts)
+            if err:
+                errors.append(err)
 
-    return pd.DataFrame(all_pitcher_starts) if all_pitcher_starts else None
-
+    if not all_pitcher_starts:
+        return None, errors[0] if errors else "No completed games found."
+    return pd.DataFrame(all_pitcher_starts), None
 
 def aggregate_pitcher_season_stats(games_df: pd.DataFrame, min_starts: int) -> pd.DataFrame:
     season_stats = games_df.groupby(['pitcher_name', 'team']).agg(
@@ -155,7 +166,6 @@ def aggregate_pitcher_season_stats(games_df: pd.DataFrame, min_starts: int) -> p
     season_stats = season_stats[season_stats['GS'] >= min_starts]
     return season_stats
 
-
 st.set_page_config(page_title="MLB Pitcher Analytics", layout="wide")
 
 st.title("MLB Wasted Starts Tracker")
@@ -175,10 +185,10 @@ if st.sidebar.button("Load Data", type="primary") or (
     'loaded_params' in st.session_state and st.session_state.loaded_params != (year, league)
 ):
     with st.spinner(f"Loading {year} {league.upper()} data..."):
-        games_df = get_game_by_game(year, league)
+        games_df, err_msg = get_game_by_game(year, league)
 
         if games_df is None or games_df.empty:
-            st.error("No data available for the selected year and league.")
+            st.error(f"No data available for {year} {league.upper()}: {err_msg}")
             st.stop()
 
         st.session_state.games_df = games_df
@@ -240,10 +250,3 @@ elif analysis_type == "Worst Offenders":
 
     with tab3:
         st.subheader("Most Quality Starts Without Wins")
-        most_qs_wasted = season_stats[season_stats['Wasted_Starts'] > 0].nlargest(15, 'Quality_Starts')[['Name', 'Team', 'Quality_Starts', 'Wasted_Starts', 'W', 'L']]
-        st.dataframe(most_qs_wasted, use_container_width=True)
-
-    with tab4:
-        st.subheader("Best ERA with Most Wasted Starts")
-        unlucky = season_stats[season_stats['Wasted_Starts'] >= 3].nsmallest(10, 'ERA')[['Name', 'Team', 'ERA', 'Quality_Starts', 'Wasted_Starts', 'Wasted%']]
-        st.dataframe(unlucky, use_container_width=True)
